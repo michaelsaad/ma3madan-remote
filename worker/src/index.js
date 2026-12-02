@@ -21,6 +21,7 @@ const MAX_PHONES = 24;
 // Per phone socket: a connection takes ~20 messages; a phone talking through the room (no direct
 // path) sends a few a second, and pictures in parts. More than this is abuse.
 const PHONE_BURST = 3000, PHONE_WINDOW_MS = 60 * 1000;
+const HOST_SILENT_MS = 70 * 1000;
 
 const sha256 = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))]
   .map(b => b.toString(16).padStart(2, '0')).join('');
@@ -31,6 +32,7 @@ export class Room extends DurableObject {
     // Keepalives from either side are answered here without waking the room.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     this.counts = new Map(); // phone socket → { n, since } (reset when the room sleeps: fine)
+    this.heard = new Map();  // host socket → when it last sent a message (pings are counted apart)
   }
 
   async fetch(request) {
@@ -52,7 +54,7 @@ export class Room extends DurableObject {
       // A new socket from the computer replaces the old one (the other app took the link over).
       for (const old of this.ctx.getWebSockets('host')) { try { old.close(4000, 'replaced'); } catch {} }
       this.ctx.acceptWebSocket(server, ['host']);
-      server.serializeAttachment({ role: 'host' });
+      server.serializeAttachment({ role: 'host', since: Date.now() });
       this.toPhones({ type: 'host', online: true });
     } else if (role === 'phone') {
       const peer = url.searchParams.get('peer') || '';
@@ -68,7 +70,21 @@ export class Room extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  hostSocket() { return this.ctx.getWebSockets('host')[0] || null; }
+  // The computer's socket, if it's alive. One that went silent (the computer's network dropped:
+  // a hotspot turned off, the Wi-Fi gone) still looks open here; phones would send into it and
+  // wait for nothing. Computers ping every 6 s (older versions every 25 s): silent for longer
+  // than HOST_SILENT_MS, it's closed, the phones hear "offline", and they connect again as soon
+  // as the computer's new socket arrives.
+  hostSocket() {
+    for (const ws of this.ctx.getWebSockets('host')) {
+      const a = ws.deserializeAttachment() || {};
+      const pinged = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() || 0;
+      const last = Math.max(pinged, this.heard.get(ws) || 0, a.since || 0);
+      if (Date.now() - last < HOST_SILENT_MS) return ws;
+      try { ws.close(4001, 'silent'); } catch {}
+    }
+    return null;
+  }
   toPhones(obj) {
     const s = JSON.stringify(obj);
     for (const ws of this.ctx.getWebSockets('phone')) { try { ws.send(s); } catch {} }
@@ -91,6 +107,7 @@ export class Room extends DurableObject {
       m.from = me.peer;
       host.send(JSON.stringify(m));
     } else if (me.role === 'host') {
+      this.heard.set(ws, Date.now());
       if (!ID.test(m.to || '')) return;
       const to = m.to;
       delete m.to;
@@ -101,7 +118,7 @@ export class Room extends DurableObject {
 
   async webSocketClose(ws, code) {
     const me = ws.deserializeAttachment() || {};
-    this.counts.delete(ws);
+    this.counts.delete(ws); this.heard.delete(ws);
     try { ws.close(code === 1005 ? 1000 : code, 'bye'); } catch {}
     if (me.role === 'host' && !this.hostSocket()) this.toPhones({ type: 'host', online: false });
     else if (me.role === 'phone' && this.hostSocket()) {
