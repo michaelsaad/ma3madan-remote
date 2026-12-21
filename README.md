@@ -64,10 +64,6 @@ It works on the same Wi-Fi, and also when the Wi-Fi keeps devices apart (common 
 
 ## Deploy
 
-Every push to `main` deploys through GitHub Actions ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)): the signaling worker first, then the Pages app. Pull requests get a preview copy. The repository needs two secrets, `CLOUDFLARE_API_TOKEN` (Workers Scripts, Pages and D1: Edit) and `CLOUDFLARE_ACCOUNT_ID`.
-
-By hand:
-
 ```bash
 npm run deploy        # the worker, then the Pages app
 npm run db:init       # once: create the tables
