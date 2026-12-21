@@ -58,8 +58,7 @@ It works on the same Wi-Fi, and also when the Wi-Fi keeps devices apart (common 
 | `functions/api/ws.js` | The signaling socket, handed to the computer's room |
 | `functions/api/turn.js` | Short-lived TURN relay credentials |
 | `functions/api/presence.js` | Nearby computers |
-| `functions/api/signal.js` | The old polling signaling, kept for app versions before the shared link |
-| `schema.sql` · `migrations/` | The D1 tables (nearby computers, old signaling) |
+| `schema.sql` · `migrations/` | The D1 table (nearby computers) |
 | `icon.svg` | The app icon |
 
 ## Deploy
