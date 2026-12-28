@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#0b1120">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Ma3madan Remote</title>
+<title>Remote TEST</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon-96.png">
 <link rel="apple-touch-icon" href="/icons/icon-180.png">
@@ -684,6 +684,12 @@
       <span id="volPct"></span>
     </div>
 
+    <section id="soundCard" class="card opts" hidden>
+      <button id="soundBtn" class="tog" data-s="snd"></button>
+      <p id="soundNote" class="phint" role="status" hidden></p>
+      <div id="soundSync" class="seg wide" style="grid-template-columns:1fr 1fr" hidden><button id="soundEarly" data-s="sndEarly"></button><button id="soundLate" data-s="sndLate"></button></div>
+      <p id="soundStats" class="phint" hidden></p>
+    </section>
     <section class="card opts">
       <div class="opt-row"><span data-s="speed"></span>
         <div id="speedSeg" class="seg"><button data-r="0.75">0.75×</button><button data-r="1">1×</button><button data-r="1.25">1.25×</button><button data-r="1.5">1.5×</button></div>

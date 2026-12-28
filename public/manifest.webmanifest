@@ -1,6 +1,6 @@
 {
-  "name": "Ma3madan Remote",
-  "short_name": "Ma3madan",
+  "name": "Ma3madan Remote TEST",
+  "short_name": "Remote TEST",
   "description": "Phone remote for Ma3madan Play and Ma3madan PPT.",
   "start_url": "/",
   "scope": "/",

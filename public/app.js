@@ -33,6 +33,7 @@ const S = {
     countdown: 'Countdown', cdStop: 'Stop the countdown', cdMsgPh: 'Message above the time', cdStart: 'Start', cdSound: 'Sound',
     cdLook_ring: 'Ring', cdLook_sand: 'Hourglass', cdLook_flip: 'Flip', cdLook_big: 'Bar', cdLook_corner: 'Corner',
     karaoke: 'Karaoke', removeVocals: 'No vocals', separating: 'Separating… {n}%',
+    snd: 'Sound on this phone', sndTry: 'Connecting the sound…', sndOn: 'The sound plays here, not on the computer', sndFail: 'The sound couldn’t connect. The phone and the computer must be on the same Wi-Fi.', sndEarly: 'Sound is early', sndLate: 'Sound is late', sndStats: 'Delay {d} ms · matched to the picture {o} · lost sound {g}',
     aspect: 'Aspect ratio', aspect_default: 'Default', aspect_fill: 'Stretch to fill', aspect_crop: 'Zoom (crop)',
     speed: 'Speed', autoNext: 'Auto-play next', loop: 'Loop', subtitles: 'Subtitles', searchPh: 'Search videos',
     adding: 'Adding…', online: 'YouTube · online', dlFailed: 'Download failed', preparing: 'Preparing…',
@@ -94,6 +95,7 @@ const S = {
     countdown: 'عدّ تنازلي', cdStop: 'إيقاف العدّ', cdMsgPh: 'رسالة فوق الوقت', cdStart: 'ابدأ', cdSound: 'صوت',
     cdLook_ring: 'دائرة', cdLook_sand: 'ساعة رملية', cdLook_flip: 'أرقام', cdLook_big: 'شريط', cdLook_corner: 'الركن',
     karaoke: 'كاريوكي', removeVocals: 'إزالة الصوت', separating: 'جارٍ الفصل… {n}%',
+    snd: 'الصوت من الموبايل', sndTry: 'جارٍ توصيل الصوت…', sndOn: 'الصوت يخرج من هنا وليس من الكمبيوتر', sndFail: 'تعذر توصيل الصوت. يجب أن يكون الموبايل والكمبيوتر على نفس الواي فاي.', sndEarly: 'الصوت سابق', sndLate: 'الصوت متأخر', sndStats: 'التأخير {d} ms · تعديل المزامنة {o} · صوت مفقود {g}',
     aspect: 'نسبة العرض', aspect_default: 'الافتراضي', aspect_fill: 'تمديد لملء الشاشة', aspect_crop: 'تكبير (قص)',
     speed: 'السرعة', autoNext: 'تشغيل التالي تلقائيًا', loop: 'تكرار', subtitles: 'الترجمة', searchPh: 'ابحث في الفيديوهات',
     adding: 'جارٍ الإضافة…', online: 'يوتيوب · أونلاين', dlFailed: 'فشل التحميل', preparing: 'جارٍ التجهيز…',
@@ -373,6 +375,7 @@ function wireChannels(ctl, img, c, target, my) {
     else if (m.type === 'thumb' && conns[m.app]) arrived(m);
     else if (m.type === 'deck' && conns[m.app]?.onDeck) conns[m.app].onDeck(m);
     else if (m.type === 'search' && conns[m.app]?.onSearch) conns[m.app].onSearch(m);
+    else if (m.type === 'sound' && m.app === 'play') sound.answer(m);
     else if (m.type === 'ytsearch' && conns[m.app]?.onYtSearch) conns[m.app].onYtSearch(m);
   };
   const whole = MaLink.assembler();
@@ -784,7 +787,7 @@ setInterval(renderLost, 700);
 // ---------- the phone's screen stays on while it's the remote ----------
 let wakeLock = null;
 async function keepAwake() {
-  const want = link.state === 'connected' && shownTab() === 'ppt' && document.visibilityState === 'visible';
+  const want = link.state === 'connected' && (shownTab() === 'ppt' || sound.on) && document.visibilityState === 'visible';
   if (want && !wakeLock && navigator.wakeLock) {
     try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } catch {}
   } else if (!want && wakeLock) { try { await wakeLock.release(); } catch {} wakeLock = null; }
@@ -1399,6 +1402,113 @@ $('cdGo').onclick = () => startCd((Number($('cdMin').value) || 0) * 60 + Math.mi
 $('cdStop').onclick = () => { send({ action: 'countdown', minutes: 0 }); $('cdPanel').hidden = true; };
 
 for (const b of document.querySelectorAll('#speedSeg button')) b.onclick = () => send({ action: 'speed', r: Number(b.dataset.r) });
+// ---------- the video's sound on this phone (test) ----------
+// The computer sends the sound over WebRTC on a connection of its own. A half-second buffer here
+// hides Wi-Fi hiccups; this phone measures how late it plays and tells the computer, which runs
+// the sound that much ahead of the picture. What can't be measured (some Bluetooth speakers) is
+// set by hand with − / +.
+const sound = {
+  on: false, state: 'off', pc: null, id: null, el: null, ctx: null, timer: null, retry: null, last: null, lead: 0, lost: 0,
+  offset: Number(store.get('sound-offset', 0)) || 0,
+  BUFFER: 500,
+  opus(sdp) {
+    const pt = /a=rtpmap:(\d+) opus\/48000/i.exec(sdp)?.[1];
+    if (!pt) return sdp;
+    sdp = sdp.replace(new RegExp('a=fmtp:' + pt + ' .*'), 'a=fmtp:' + pt + ' minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=192000');
+    return new RegExp('a=rtcp-fb:' + pt + ' nack').test(sdp) ? sdp : sdp.replace(new RegExp('(a=rtpmap:' + pt + ' .*\\r?\\n)'), '$1a=rtcp-fb:' + pt + ' nack\r\n');
+  },
+  start() { // from a tap: browsers only let sound start from one
+    sound.on = true; sound.lost = 0;
+    if (!sound.el) { sound.el = new Audio(); sound.el.autoplay = true; document.body.appendChild(sound.el); }
+    sound.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    sound.ctx.resume().catch(() => {});
+    sound.connect();
+    keepAwake();
+  },
+  stop() {
+    sound.on = false;
+    if (sound.id) conns.play.send({ type: 'sound', op: 'off', id: sound.id });
+    sound.close(); sound.state = 'off';
+    sound.ctx?.suspend().catch(() => {});
+    renderSound();
+  },
+  close() {
+    clearTimeout(sound.retry); clearInterval(sound.timer);
+    if (sound.pc) { sound.pc.onconnectionstatechange = null; sound.pc.close(); }
+    sound.pc = null; sound.last = null;
+  },
+  async connect() {
+    sound.close();
+    sound.state = 'try'; renderSound();
+    const pc = sound.pc = new RTCPeerConnection({ iceServers: await MaLink.iceServers() });
+    const id = sound.id = 's-' + MaLink.randomId(6);
+    const mine = () => sound.pc === pc && sound.on;
+    pc.onconnectionstatechange = () => {
+      if (!mine()) return;
+      if (pc.connectionState === 'connected') { sound.state = 'on'; sound.since = Date.now(); sound.lead = 0; clearTimeout(sound.retry); sound.timer = setInterval(sound.measure, 1000); renderSound(); }
+      else if (pc.connectionState === 'failed') again();
+      else if (pc.connectionState === 'disconnected') { clearTimeout(sound.retry); sound.retry = setTimeout(() => { if (mine() && pc.connectionState !== 'connected') again(); }, 3000); }
+    };
+    // Didn't get through (or dropped): say so, and keep trying while it's switched on.
+    const again = () => { sound.state = 'fail'; renderSound(); clearTimeout(sound.retry); sound.retry = setTimeout(() => { if (mine()) sound.connect(); }, 2500); };
+    try {
+      const tr = pc.addTransceiver('audio', { direction: 'recvonly' });
+      try { tr.receiver.jitterBufferTarget = sound.BUFFER; } catch {}
+      try { if (!('jitterBufferTarget' in tr.receiver)) tr.receiver.playoutDelayHint = sound.BUFFER / 1000; } catch {}
+      pc.ontrack = e => { if (mine()) { sound.el.srcObject = new MediaStream([e.track]); sound.el.play().catch(() => {}); } };
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription({ type: 'offer', sdp: sound.opus(offer.sdp) });
+      await new Promise(ok => {
+        if (pc.iceGatheringState === 'complete') return ok();
+        pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') ok(); });
+        setTimeout(ok, 1500);
+      });
+      if (!mine()) return;
+      sound.retry = setTimeout(() => { if (mine() && sound.state !== 'on') again(); }, 12000);
+      conns.play.send({ type: 'sound', op: 'offer', id, sdp: pc.localDescription.sdp });
+    } catch (e) { console.warn('sound', e); if (mine()) again(); }
+  },
+  async answer(m) {
+    if (!sound.pc || m.id !== sound.id || typeof m.sdp !== 'string' || sound.pc.signalingState !== 'have-local-offer') return;
+    try { await sound.pc.setRemoteDescription({ type: 'answer', sdp: sound.opus(m.sdp) }); } catch (e) { console.warn('sound', e); }
+  },
+  // How late the sound is heard: on the way + in the buffer + in this phone's own output.
+  async measure() {
+    if (!sound.pc) return;
+    let rtp = null, rtt = 0;
+    (await sound.pc.getStats()).forEach(s => {
+      if (s.type === 'inbound-rtp' && s.kind === 'audio') rtp = s;
+      if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime) rtt = s.currentRoundTripTime;
+    });
+    if (!rtp) return;
+    const was = sound.last; sound.last = rtp;
+    sound.lost = Math.max(0, (rtp.concealedSamples || 0) - (rtp.silentConcealedSamples || 0)) / 48000;
+    if (!was || rtp.jitterBufferEmittedCount <= was.jitterBufferEmittedCount) return;
+    const buffer = (rtp.jitterBufferDelay - was.jitterBufferDelay) / (rtp.jitterBufferEmittedCount - was.jitterBufferEmittedCount);
+    // The buffer is still filling: too soon to tell the computer anything.
+    if (buffer < sound.BUFFER / 1000 * 0.8 && Date.now() - sound.since < 6000) return;
+    const output = Math.min(0.6, sound.ctx?.outputLatency || 0);
+    const now = 0.04 + rtt / 2 + buffer + output; // 0.04: making and unpacking the sound packets
+    sound.lead = sound.lead ? sound.lead * 0.7 + now * 0.3 : now;
+    sound.tell(); renderSound();
+  },
+  tell() { conns.play.send({ type: 'sound', op: 'lead', id: sound.id, sec: Math.max(0, Math.min(3, sound.lead + sound.offset / 1000)) }); },
+  nudge(ms) { sound.offset = Math.max(-1000, Math.min(1500, sound.offset + ms)); store.set('sound-offset', sound.offset); sound.tell(); renderSound(); },
+};
+function renderSound() {
+  const has = (st.caps || []).includes('phoneSound');
+  $('soundCard').hidden = !has && !sound.on;
+  $('soundBtn').classList.toggle('on', sound.on);
+  $('soundNote').hidden = !sound.on;
+  $('soundNote').textContent = t(sound.state === 'on' ? 'sndOn' : sound.state === 'fail' ? 'sndFail' : 'sndTry');
+  $('soundSync').hidden = $('soundStats').hidden = !(sound.on && sound.state === 'on');
+  $('soundStats').textContent = t('sndStats', { d: Math.round(sound.lead * 1000), o: (sound.offset > 0 ? '+' : '') + sound.offset, g: sound.lost.toFixed(1) + ' s' });
+}
+addEventListener('pagehide', () => { if (sound.on && sound.id) conns.play.send({ type: 'sound', op: 'off', id: sound.id }); }); // closed: the sound goes back at once
+$('soundBtn').onclick = () => (sound.on ? sound.stop() : sound.start());
+$('soundLate').onclick = () => sound.nudge(50);   // heard late: send it earlier
+$('soundEarly').onclick = () => sound.nudge(-50);
+
 // Aspect ratio: one button with the current shape; tapping it opens the choices under it.
 const ASPECTS = ['default', 'fill', 'crop', '16:9', '4:3', '16:10', '1:1', '5:4', '2.21:1', '2.35:1', '2.39:1'];
 const aspectName = a => (a.includes(':') ? a : t('aspect_' + a));
@@ -1495,6 +1605,7 @@ function renderMore() {
   // Newer computers only (an older Ma3madan Play doesn't know these).
   const has = k => (st.caps || []).includes(k);
   renderAspect(has('aspect'));
+  renderSound();
   $('evenBtn').hidden = !has('even');
   $('evenBtn').classList.toggle('on', !!st.even);
   $('fadeOutBtn').hidden = !has('fadeOut');
